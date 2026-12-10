@@ -1,6 +1,6 @@
 #include "../board.h"
-#include "app_config.h"
 #include "app.h"
+#include "app_config.h"
 #include "vo_common.h"
 #include "vo_logger.h"
 #include "vo_math.h"
@@ -43,10 +43,10 @@ DMA_BUFFER uint16_t tx_dma_buffer_[BLOCK_SIZE * 2 * 2 * 2];
 
 #define WM8731_ADDR          (0x1A << 1)
 
-#define CODEC_I2C_ADDR WM8731_ADDR
+#define CODEC_I2C_ADDR       WM8731_ADDR
 #elif WITH_DAC_ES8388
 
-#define ES8388_ADDR          (0x20)
+#define ES8388_ADDR    (0x20)
 
 #define CODEC_I2C_ADDR ES8388_ADDR
 #else
@@ -201,7 +201,7 @@ void es8388_init(void) {
 
   res |= es_write_reg(ES8388_DACPOWER, 0x3c); // power up DAC and line out
   res |= es_write_reg(ES8388_ADCPOWER, 0xFF);
-  
+
   res |= es_write_reg(ES8388_ADCCONTROL1, 0x11); // MIC Left and Right channel PGA gain
   // res |= es_write_reg(ES8388_ADCCONTROL1, 0x44); // MIC Left and Right channel PGA gain
 
@@ -211,9 +211,9 @@ void es8388_init(void) {
   res |= es_write_reg(ES8388_ADCCONTROL3, 0x02);
   // res |= es_write_reg(ES8388_ADCCONTROL4, 0x0d); // Left/Right data, Left/Right justified mode, Bits length, I2S format
   res |= es_write_reg(ES8388_ADCCONTROL4, 0b11001100); // Left/Right data, Left/Right justified mode, Bits length, I2S format
-  res |= es_write_reg(ES8388_ADCCONTROL5, 0x02); // ADCFsMode,singel SPEED,RATIO=256
-  res |= es_write_reg(ES8388_ADCCONTROL9, 0x10); // ADCFsMode,singel SPEED,RATIO=256
-  res |= es_write_reg(ES8388_ADCCONTROL8, 0x10); // ADCFsMode,singel SPEED,RATIO=256
+  res |= es_write_reg(ES8388_ADCCONTROL5, 0x02);       // ADCFsMode,singel SPEED,RATIO=256
+  res |= es_write_reg(ES8388_ADCCONTROL9, 0x10);       // ADCFsMode,singel SPEED,RATIO=256
+  res |= es_write_reg(ES8388_ADCCONTROL8, 0x10);       // ADCFsMode,singel SPEED,RATIO=256
   // ALC for Microphone
   //  res |= set_adc_dac_volume(ES_MODULE_ADC, 0, 0);      // 0db
   res |= es_write_reg(ES8388_ADCPOWER, 0x09); // Power on ADC, Enable LIN&RIN, Power off MICBIAS, set int1lp to low power mode
@@ -393,31 +393,12 @@ static void dac_sai_init(void) {
   }
 }
 
-#define NOT_CONFIGURED_PLL (1)
-
 static uint32_t SAI1_client = 0;
 static uint32_t SAI2_client = 0;
 
 void HAL_SAI_MspInit(SAI_HandleTypeDef *hsai) {
 
   GPIO_InitTypeDef GPIO_InitStruct;
-#if NOT_CONFIGURED_PLL
-#pragma message "Not configured PLL"
-  __HAL_RCC_SAI1_CONFIG(RCC_SAI1CLKSOURCE_PLL);
-  __HAL_RCC_SAI23_CONFIG(RCC_SAI2CLKSOURCE_PLL);
-#else
-  RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
-  PeriphClkInitStruct.PeriphClockSelection     = RCC_PERIPHCLK_SAI1;
-  PeriphClkInitStruct.Sai1ClockSelection       = RCC_SAI1CLKSOURCE_PLL;
-  if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK) {
-    Error_Handler();
-  }
-  PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_SAI2;
-  PeriphClkInitStruct.Sai23ClockSelection  = RCC_SAI23CLKSOURCE_PLL;
-  if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK) {
-    Error_Handler();
-  }
-#endif
   /* SAI1 */
   if (hsai->Instance == SAI1_Block_A) {
     /* Peripheral clock enable */
@@ -689,8 +670,26 @@ void dac_priv_init(void) {
   HAL_SAI_Receive_DMA(&hsai_BlockB2, (uint8_t *)rx_dma_buffer_[1], 4 * BLOCK_SIZE);
 }
 
+#define DAC_DB_IN  (1)
+#define DAC_DB_OUT (1) // Double buffer for USB OUT as well
+
+volatile uint32_t dac_underflow_count; // SAI DMA half found no fresh DAC data
+
+#if DAC_DB_IN
+volatile uint8_t dac_buf_in_ready[2];
+volatile uint8_t dac_buf_in_cur = 0;
+int16_t          dac_buf_in[2][BLOCK_SIZE * kNumOutputs];
+#else
 int16_t dac_buf_in[BLOCK_SIZE * kNumOutputs];
-int16_t dac_buf_out[BLOCK_SIZE * kNumOutputs];
+#endif
+
+#if DAC_DB_IN
+volatile uint8_t dac_buf_out_ready[2];
+volatile uint8_t dac_buf_out_cur = 0;
+int16_t          dac_buf_out[2][BLOCK_SIZE * kNumOutputs];
+#else
+int16_t dac_buf_in[BLOCK_SIZE * kNumOutputs];
+#endif
 
 void dac_fill_buffer(uint16_t buffer) {
 #if WITH_DAC_WM8731_TWIN
@@ -700,6 +699,27 @@ void dac_fill_buffer(uint16_t buffer) {
   int16_t *sp1 = (int16_t *)&rx_dma_buffer_[1][(buffer ^ 0) * BLOCK_SIZE * 2];
   int16_t *dp1 = (int16_t *)&tx_dma_buffer_[1][(buffer ^ 0) * BLOCK_SIZE * 2];
   int      px  = 0;
+
+#if DAC_DB_IN
+  int16_t *dac_in          = dac_buf_in[buffer];
+  dac_buf_in_cur           = buffer;
+  dac_buf_in_ready[buffer] = 1;
+#else
+  int16_t *dac_in = dac_buf_in;
+#endif
+
+#if DAC_DB_OUT
+  if (dac_buf_out_ready[dac_buf_out_cur] != 2)
+    // LOGE("Buffer underflow %d ", dac_buf_out_ready[buffer]);
+    dac_underflow_count++; // was uart_printf("#"): printf from this ISR is
+                            // unsafe (stack budget); count instead
+  int16_t *dac_out          = dac_buf_out[dac_buf_out_cur];
+  dac_buf_out_cur           = buffer;
+  dac_buf_out_ready[buffer] = 1;
+#else
+  int16_t *dac_in = dac_buf_in;
+#endif
+
   for (size_t i = 0; i < BLOCK_SIZE; ++i) {
 #if 0
     *dp0++ = *sp0++;
@@ -707,17 +727,17 @@ void dac_fill_buffer(uint16_t buffer) {
     *dp1++ = *sp1++;
     *dp1++ = *sp1++;
 #else
-    dac_buf_in[px] = *sp0++;
-    *dp0++         = dac_buf_out[px];
+    dac_in[px] = *sp0++;
+    *dp0++     = dac_out[px];
     px++;
-    dac_buf_in[px] = *sp0++;
-    *dp0++         = dac_buf_out[px];
+    dac_in[px] = *sp0++;
+    *dp0++     = dac_out[px];
     px++;
-    dac_buf_in[px] = *sp1++;
-    *dp1++         = dac_buf_out[px];
+    dac_in[px] = *sp1++;
+    *dp1++     = dac_out[px];
     px++;
-    dac_buf_in[px] = *sp1++;
-    *dp1++         = dac_buf_out[px];
+    dac_in[px] = *sp1++;
+    *dp1++     = dac_out[px];
     px++;
 #endif
   }
@@ -730,5 +750,5 @@ void dac_fill_buffer(uint16_t buffer) {
   }
 #endif
   // SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk
-  *((volatile uint32_t *)0xE000ED04) = 1 << 28;
+  // *((volatile uint32_t *)0xE000ED04) = 1 << 28;
 }
