@@ -692,6 +692,11 @@ int16_t          dac_buf_out[2][BLOCK_SIZE * kNumOutputs];
 int16_t dac_buf_in[BLOCK_SIZE * kNumOutputs];
 #endif
 
+// Set by the USB audio implementation (src/usb_handlers_audio_out.c) at init.
+// Returns 1 when dst was filled from the USB stream, 0 to use the
+// main-loop-filled dac_buf_out path (loopback test, flasher build).
+int (*dac_usb_read_hook)(int16_t *dst) = 0;
+
 void dac_fill_buffer(uint16_t buffer) {
   dac_block_count++;
 #if WITH_DAC_WM8731_TWIN
@@ -709,7 +714,11 @@ void dac_fill_buffer(uint16_t buffer) {
 #endif
 
 #if DAC_DB_OUT
-  if (dac_buf_out_ready[dac_buf_out_cur] != 2)
+  // Prefer the USB streaming block: it is filled here, in the DMA ISR, so
+  // playback does not depend on main-loop latency. A null hook (loopback
+  // test / flasher build) keeps the main-loop-filled dac_buf_out path.
+  int usb_block = dac_usb_read_hook ? dac_usb_read_hook(dac_buf_out[dac_buf_out_cur]) : 0;
+  if (!usb_block && dac_buf_out_ready[dac_buf_out_cur] != 2)
     // LOGE("Buffer underflow %d ", dac_buf_out_ready[buffer]);
     dac_underflow_count++; // was uart_printf("#"): printf from this ISR is
                             // unsafe (stack budget); count instead
