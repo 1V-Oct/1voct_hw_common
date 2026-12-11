@@ -674,6 +674,7 @@ void dac_priv_init(void) {
 #define DAC_DB_OUT (1) // Double buffer for USB OUT as well
 
 volatile uint32_t dac_underflow_count; // SAI DMA half found no fresh DAC data
+volatile uint32_t dac_block_count;     // SAI DMA half-buffer callbacks (64 frames each)
 
 #if DAC_DB_IN
 volatile uint8_t dac_buf_in_ready[2];
@@ -692,6 +693,7 @@ int16_t dac_buf_in[BLOCK_SIZE * kNumOutputs];
 #endif
 
 void dac_fill_buffer(uint16_t buffer) {
+  dac_block_count++;
 #if WITH_DAC_WM8731_TWIN
   int16_t *sp0 = (int16_t *)&rx_dma_buffer_[0][(buffer ^ 0) * BLOCK_SIZE * 2];
   int16_t *dp0 = (int16_t *)&tx_dma_buffer_[0][(buffer ^ 0) * BLOCK_SIZE * 2];
@@ -701,9 +703,7 @@ void dac_fill_buffer(uint16_t buffer) {
   int      px  = 0;
 
 #if DAC_DB_IN
-  int16_t *dac_in          = dac_buf_in[buffer];
-  dac_buf_in_cur           = buffer;
-  dac_buf_in_ready[buffer] = 1;
+  int16_t *dac_in = dac_buf_in[buffer];
 #else
   int16_t *dac_in = dac_buf_in;
 #endif
@@ -741,6 +741,12 @@ void dac_fill_buffer(uint16_t buffer) {
     px++;
 #endif
   }
+#if DAC_DB_IN
+  // Publish only after the block is fully written: the main-loop USB IN pump
+  // copies dac_buf_in[cur] as soon as cur changes.
+  dac_buf_in_cur           = buffer;
+  dac_buf_in_ready[buffer] = 1;
+#endif
 #else
   int16_t *sp = (int16_t *)&rx_dma_buffer_[(buffer ^ 1) * BLOCK_SIZE * kNumOutputs];
   int16_t *dp = (int16_t *)&tx_dma_buffer_[(buffer ^ 0) * BLOCK_SIZE * kNumOutputs];
