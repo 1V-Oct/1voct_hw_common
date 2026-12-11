@@ -145,7 +145,11 @@ void wm8731_init(void) {
   wm8731_write_reg(WM8731_REG_DIGITAL, 0b000000001); // Digital path - disable soft mute and highpass
 #endif
   wm8731_write_reg(WM8731_REG_POWERDOWN, 0b000000000); // Power down control - enable everything
-  wm8731_write_reg(WM8731_REG_INTERFACE, 0b000000010); // Interface format - 16-bit I2S
+  wm8731_write_reg(WM8731_REG_INTERFACE, 0b000000010); // Interface format - I2S, 16-bit, slave
+  // Normal mode, 256fs, SR=0000: 48 kHz at MCLK 12.288 MHz (datasheet Table
+  // 18). This is also the reset default; write it explicitly, and use the
+  // same value with MCLK 11.2896 MHz when 44.1 kHz is added.
+  wm8731_write_reg(WM8731_REG_SAMPLING, 0b000000000);
   wm8731_write_reg(WM8731_REG_ACTIVE, 0b000000001);    // Active control - engage!
 
   // HAL_Delay(1000);
