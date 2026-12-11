@@ -1,5 +1,5 @@
 #include "usb_otg_fs.h"
-
+#include "app.h"
 /* USER CODE BEGIN 0 */
 
 /* USER CODE END 0 */
@@ -11,15 +11,25 @@ PCD_HandleTypeDef hpcd_USB_OTG_FS;
 void usb_otg_init_hw(void) {
   GPIO_InitTypeDef         GPIO_InitStruct     = {0};
   RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
+
+  // HAL_RCCEx_GetPeriphCLKConfig(&PeriphClkInitStruct);
   PeriphClkInitStruct.PeriphClockSelection     = RCC_PERIPHCLK_USB;
   PeriphClkInitStruct.UsbClockSelection        = RCC_USBCLKSOURCE_HSI48;
   if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK) {
     Error_Handler();
   }
 
+  // /* Disable HSI48 to prevent it from being used by other peripherals */
+  // __HAL_RCC_HSI48_DISABLE();
+
   /** Enable USB Voltage detector
    */
   HAL_PWREx_EnableUSBVoltageDetector();
+
+  // The DWC2 port is interrupt-driven. The startup vector table and the CMSIS
+  // header both place OTG_FS_IRQHandler at IRQ 101; enable just that line.
+  HAL_NVIC_SetPriority(OTG_FS_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(OTG_FS_IRQn);
 
   __HAL_RCC_GPIOA_CLK_ENABLE();
   /**USB_OTG_FS GPIO Configuration
@@ -29,7 +39,7 @@ void usb_otg_init_hw(void) {
   GPIO_InitStruct.Pin       = USB_DM_Pin | USB_DP_Pin;
   GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
   GPIO_InitStruct.Pull      = GPIO_NOPULL;
-  GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+  GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_VERY_HIGH;
   GPIO_InitStruct.Alternate = GPIO_AF10_OTG1_FS;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
