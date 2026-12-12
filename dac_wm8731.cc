@@ -768,6 +768,9 @@ void dac_fill_buffer(uint16_t buffer) {
     dp[i]         = dac_buf_out[i];
   }
 #endif
-  // SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk
-  // *((volatile uint32_t *)0xE000ED04) = 1 << 28;
+  // Request the high-priority audio task (PendSV).  src/vos_handler.cc runs
+  // audio_dma_task() from the PendSV handler (or QK_activate_ in non-audio
+  // builds) before the main loop resumes, so the USB FIFO/ring transfers do
+  // not happen in this ISR.
+  SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
 }
